@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Save, Loader2, RefreshCw, Trash2, AlertTriangle } from 'lucide-react';
+import { Save, Loader2, RefreshCw, Trash2, AlertTriangle, Link, CheckCircle2, XCircle } from 'lucide-react';
 import { calculatePerformanceScore } from '@/lib/scoring';
 import { calculateOptimalSensitivity } from '@/lib/regression';
 import { generateDemoMatches } from '@/lib/scoring';
@@ -24,6 +24,9 @@ export default function SettingsPage({ userId }: SettingsPageProps) {
   const [deletingMatches, setDeletingMatches] = useState(false);
   const [saved, setSaved] = useState(false);
   const [matchCount, setMatchCount] = useState(0);
+  const [steamId, setSteamId] = useState('');
+  const [syncingLeetify, setSyncingLeetify] = useState(false);
+  const [leetifyResult, setLeetifyResult] = useState<{ ok: boolean; message: string } | null>(null);
 
   const fetchProfile = useCallback(async () => {
     const { data } = await supabase
@@ -42,6 +45,10 @@ export default function SettingsPage({ userId }: SettingsPageProps) {
       .select('*', { count: 'exact', head: true })
       .eq('user_id', userId);
     setMatchCount(count ?? 0);
+
+    // Load saved steamId from localStorage
+    const savedSteamId = localStorage.getItem(`leetify_steam_id_${userId}`);
+    if (savedSteamId) setSteamId(savedSteamId);
   }, [userId]);
 
   useEffect(() => { fetchProfile(); }, [fetchProfile]);
@@ -93,6 +100,45 @@ export default function SettingsPage({ userId }: SettingsPageProps) {
     await supabase.from('matches').delete().eq('user_id', userId);
     setDeletingMatches(false);
     setMatchCount(0);
+  };
+
+  const handleLeetifySync = async () => {
+    if (!steamId.trim()) return;
+    setSyncingLeetify(true);
+    setLeetifyResult(null);
+
+    // Save steamId for next time
+    localStorage.setItem(`leetify_steam_id_${userId}`, steamId.trim());
+
+    const { data: { session } } = await supabase.auth.getSession();
+    const token = session?.access_token;
+
+    try {
+      const projectId = import.meta.env.VITE_SUPABASE_PROJECT_ID;
+      const res = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/leetify-sync`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${token}`,
+            'apikey': import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
+          },
+          body: JSON.stringify({ steamId: steamId.trim() }),
+        }
+      );
+      const json = await res.json();
+      if (!res.ok || json.error) {
+        setLeetifyResult({ ok: false, message: json.error || 'Sync failed' });
+      } else {
+        setLeetifyResult({ ok: true, message: `Synced ${json.synced} matches from Leetify!` });
+        await fetchProfile();
+      }
+    } catch (err) {
+      setLeetifyResult({ ok: false, message: String(err) });
+    } finally {
+      setSyncingLeetify(false);
+    }
   };
 
   const eDPI = parseFloat(dpi) * parseFloat(sensitivity) || 0;
@@ -197,6 +243,68 @@ export default function SettingsPage({ userId }: SettingsPageProps) {
         </form>
       </div>
 
+      {/* Leetify Integration */}
+      <div className="card-esports p-6 space-y-4">
+        <div className="flex items-center gap-2">
+          <h2 className="text-sm font-bold uppercase tracking-widest" style={{ color: 'hsl(185 100% 50%)' }}>
+            Leetify Integration
+          </h2>
+          <span className="text-xs px-2 py-0.5 rounded-full font-semibold"
+            style={{ background: 'hsl(140 80% 45% / 0.15)', color: 'hsl(140 80% 55%)', border: '1px solid hsl(140 80% 45% / 0.3)' }}>
+            Connected
+          </span>
+        </div>
+        <p className="text-xs" style={{ color: 'hsl(var(--muted-foreground))' }}>
+          Enter your Steam ID (64-bit) or Steam vanity URL to import your CS2 matches from Leetify.
+        </p>
+
+        <div className="space-y-2">
+          <Label className="text-sm font-medium">Steam ID / Profile URL</Label>
+          <Input
+            value={steamId}
+            onChange={e => setSteamId(e.target.value)}
+            placeholder="76561198xxxxxxxxx or steamcommunity.com/id/yourname"
+            style={{ background: 'hsl(var(--muted))' }}
+          />
+          <p className="text-xs" style={{ color: 'hsl(var(--muted-foreground))' }}>
+            Find your Steam ID at{' '}
+            <a href="https://steamid.io" target="_blank" rel="noopener noreferrer"
+              style={{ color: 'hsl(185 100% 50%)' }}>
+              steamid.io
+            </a>
+          </p>
+        </div>
+
+        <Button
+          onClick={handleLeetifySync}
+          disabled={syncingLeetify || !steamId.trim()}
+          className="w-full gap-2 font-semibold"
+          style={{ background: 'hsl(185 100% 50%)', color: 'hsl(220 20% 5%)' }}
+        >
+          {syncingLeetify ? (
+            <><Loader2 className="w-4 h-4 animate-spin" /> Syncing from Leetify...</>
+          ) : (
+            <><Link className="w-4 h-4" /> Sync Matches from Leetify</>
+          )}
+        </Button>
+
+        {leetifyResult && (
+          <div className="flex items-start gap-2 p-3 rounded-lg text-xs"
+            style={{
+              background: leetifyResult.ok ? 'hsl(140 80% 45% / 0.08)' : 'hsl(0 80% 55% / 0.08)',
+              border: `1px solid ${leetifyResult.ok ? 'hsl(140 80% 45% / 0.3)' : 'hsl(0 80% 55% / 0.3)'}`,
+            }}>
+            {leetifyResult.ok
+              ? <CheckCircle2 className="w-4 h-4 flex-shrink-0" style={{ color: 'hsl(140 80% 55%)' }} />
+              : <XCircle className="w-4 h-4 flex-shrink-0" style={{ color: 'hsl(0 80% 65%)' }} />
+            }
+            <span style={{ color: leetifyResult.ok ? 'hsl(140 80% 55%)' : 'hsl(0 80% 65%)' }}>
+              {leetifyResult.message}
+            </span>
+          </div>
+        )}
+      </div>
+
       {/* Data management */}
       <div className="card-esports p-6 space-y-4">
         <h2 className="text-sm font-bold uppercase tracking-widest" style={{ color: 'hsl(185 100% 50%)' }}>
@@ -252,6 +360,7 @@ export default function SettingsPage({ userId }: SettingsPageProps) {
           </div>
         )}
       </div>
+
 
       {/* Score formula reference */}
       <div className="card-esports p-6 space-y-4">
