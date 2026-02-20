@@ -11,6 +11,7 @@ import Layout from '@/components/Layout';
 import Dashboard from '@/components/Dashboard';
 import AnalyticsPage from '@/components/AnalyticsPage';
 import SettingsPage from '@/components/SettingsPage';
+import CompareSensPage from '@/components/CompareSensPage';
 
 const queryClient = new QueryClient();
 
@@ -21,6 +22,7 @@ function AppRoutes({ user }: { user: User }) {
         <Routes>
           <Route path="/" element={<Dashboard userId={user.id} />} />
           <Route path="/analytics" element={<AnalyticsPage userId={user.id} />} />
+          <Route path="/compare" element={<CompareSensPage userId={user.id} />} />
           <Route path="/settings" element={<SettingsPage userId={user.id} />} />
         </Routes>
       </Layout>
