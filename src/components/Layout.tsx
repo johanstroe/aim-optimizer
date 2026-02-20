@@ -1,10 +1,11 @@
 import { NavLink, useLocation } from 'react-router-dom';
-import { LayoutDashboard, BarChart2, Settings, Crosshair, LogOut } from 'lucide-react';
+import { LayoutDashboard, BarChart2, Settings, Crosshair, LogOut, GitCompare } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 
 const NAV_ITEMS = [
   { to: '/', icon: LayoutDashboard, label: 'Dashboard' },
   { to: '/analytics', icon: BarChart2, label: 'Analytics' },
+  { to: '/compare', icon: GitCompare, label: 'Compare' },
   { to: '/settings', icon: Settings, label: 'Settings' },
 ];
 

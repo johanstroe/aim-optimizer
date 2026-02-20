@@ -4,6 +4,8 @@ import { calculateOptimalSensitivity } from '@/lib/regression';
 import { calculatePerformanceScore, getPerformanceTier } from '@/lib/scoring';
 import ConfidenceMeter from '@/components/ConfidenceMeter';
 import AddMatchModal from '@/components/AddMatchModal';
+import MatchDetailModal from '@/components/MatchDetailModal';
+import { useLeetifyAutoSync } from '@/hooks/use-leetify-autosync';
 import { Button } from '@/components/ui/button';
 import { Plus, Crosshair, TrendingUp, TrendingDown, Minus, Zap, Target, Activity } from 'lucide-react';
 
@@ -35,7 +37,10 @@ export default function Dashboard({ userId }: DashboardProps) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [matches, setMatches] = useState<Match[]>([]);
   const [showAddModal, setShowAddModal] = useState(false);
+  const [selectedMatch, setSelectedMatch] = useState<Match | null>(null);
   const [loading, setLoading] = useState(true);
+
+  useLeetifyAutoSync(userId);
 
   const fetchData = useCallback(async () => {
     const [{ data: prof }, { data: mtch }] = await Promise.all([
@@ -291,8 +296,9 @@ export default function Dashboard({ userId }: DashboardProps) {
                   const score = m.performance_score ?? 0;
                   const t = getPerformanceTier(score);
                   return (
-                    <tr key={m.id} className="border-b transition-colors hover:bg-white/[0.02]"
-                      style={{ borderColor: 'hsl(var(--border) / 0.5)' }}>
+                    <tr key={m.id} className="border-b transition-colors hover:bg-white/[0.02] cursor-pointer"
+                      style={{ borderColor: 'hsl(var(--border) / 0.5)' }}
+                      onClick={() => setSelectedMatch(m)}>
                       <td className="px-4 py-2.5 font-mono font-semibold">{m.sensitivity.toFixed(3)}</td>
                       <td className="px-4 py-2.5" style={{ color: 'hsl(var(--muted-foreground))' }}>{m.map || '—'}</td>
                       <td className="px-4 py-2.5 font-mono">{m.hs_percentage.toFixed(1)}%</td>
@@ -342,6 +348,13 @@ export default function Dashboard({ userId }: DashboardProps) {
           defaultSens={currentSens}
           onClose={() => setShowAddModal(false)}
           onAdded={fetchData}
+        />
+      )}
+
+      {selectedMatch && (
+        <MatchDetailModal
+          match={selectedMatch}
+          onClose={() => setSelectedMatch(null)}
         />
       )}
     </div>
