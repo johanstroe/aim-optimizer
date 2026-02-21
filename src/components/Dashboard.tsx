@@ -5,9 +5,10 @@ import { calculatePerformanceScore, getPerformanceTier } from '@/lib/scoring';
 import ConfidenceMeter from '@/components/ConfidenceMeter';
 import AddMatchModal from '@/components/AddMatchModal';
 import MatchDetailModal from '@/components/MatchDetailModal';
+import BulkSensEditor from '@/components/BulkSensEditor';
 import { useLeetifyAutoSync } from '@/hooks/use-leetify-autosync';
 import { Button } from '@/components/ui/button';
-import { Plus, Crosshair, TrendingUp, TrendingDown, Minus, Zap, Target, Activity } from 'lucide-react';
+import { Plus, Crosshair, TrendingUp, TrendingDown, Minus, Zap, Target, Activity, Pencil } from 'lucide-react';
 
 interface Profile {
   dpi: number;
@@ -38,6 +39,7 @@ export default function Dashboard({ userId }: DashboardProps) {
   const [matches, setMatches] = useState<Match[]>([]);
   const [showAddModal, setShowAddModal] = useState(false);
   const [selectedMatch, setSelectedMatch] = useState<Match | null>(null);
+  const [showBulkEdit, setShowBulkEdit] = useState(false);
   const [loading, setLoading] = useState(true);
 
   useLeetifyAutoSync(userId);
@@ -274,10 +276,13 @@ export default function Dashboard({ userId }: DashboardProps) {
       {/* Recent matches */}
       {matches.length > 0 && (
         <div className="card-esports overflow-hidden">
-          <div className="px-4 py-3 border-b" style={{ borderColor: 'hsl(var(--border))' }}>
+          <div className="px-4 py-3 border-b flex items-center justify-between" style={{ borderColor: 'hsl(var(--border))' }}>
             <h2 className="text-sm font-bold uppercase tracking-widest" style={{ color: 'hsl(var(--muted-foreground))' }}>
               Recent Matches
             </h2>
+            <Button variant="ghost" size="sm" className="gap-1.5 text-xs" onClick={() => setShowBulkEdit(true)}>
+              <Pencil className="w-3.5 h-3.5" /> Edit Sensitivity
+            </Button>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -355,6 +360,14 @@ export default function Dashboard({ userId }: DashboardProps) {
         <MatchDetailModal
           match={selectedMatch}
           onClose={() => setSelectedMatch(null)}
+        />
+      )}
+
+      {showBulkEdit && (
+        <BulkSensEditor
+          matches={matches}
+          onUpdated={fetchData}
+          onClose={() => setShowBulkEdit(false)}
         />
       )}
     </div>
