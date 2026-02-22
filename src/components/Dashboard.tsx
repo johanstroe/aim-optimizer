@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
-import { supabase } from '@/integrations/supabase/client';
+import { api } from '@/lib/api';
 import { calculateOptimalSensitivity } from '@/lib/regression';
+import { getSensitivityRecommendationFromStats } from '@/lib/sensitivityAdvisor';
 import { calculatePerformanceScore, getPerformanceTier } from '@/lib/scoring';
 import ConfidenceMeter from '@/components/ConfidenceMeter';
 import AddMatchModal from '@/components/AddMatchModal';
@@ -36,18 +37,31 @@ export default function Dashboard({ userId }: DashboardProps) {
   const [matches, setMatches] = useState<Match[]>([]);
   const [showAddModal, setShowAddModal] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const fetchData = useCallback(async () => {
-    const [{ data: prof }, { data: mtch }] = await Promise.all([
-      supabase.from('profiles').select('dpi, current_sensitivity').eq('user_id', userId).single(),
-      supabase.from('matches').select('*').eq('user_id', userId).order('match_date', { ascending: true }).limit(100),
-    ]);
-    if (prof) setProfile(prof);
-    if (mtch) setMatches(mtch);
-    setLoading(false);
+    setError(null);
+    try {
+      const [prof, mtch] = await Promise.all([
+        api.getProfile(),
+        api.getMatches(),
+      ]);
+      setProfile(prof);
+      setMatches(Array.isArray(mtch) ? mtch : []);
+    } catch (err: any) {
+      setError(err.message || 'Failed to load data');
+      setProfile(null);
+      setMatches([]);
+    } finally {
+      setLoading(false);
+    }
   }, [userId]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
+
+  const currentSens = profile?.current_sensitivity ?? 1.0;
+  const dpi = profile?.dpi ?? 800;
+  const eDPI = currentSens * dpi;
 
   const dataPoints = matches.map(m => ({
     sensitivity: m.sensitivity,
@@ -60,7 +74,18 @@ export default function Dashboard({ userId }: DashboardProps) {
     }),
   }));
 
-  const analysis = calculateOptimalSensitivity(dataPoints);
+  const uniqueSens = new Set(matches.map(m => m.sensitivity.toFixed(3)));
+  const canUseRegression = uniqueSens.size >= 3;
+  const analysis = canUseRegression ? calculateOptimalSensitivity(dataPoints) : null;
+  const statsAdvisor = getSensitivityRecommendationFromStats(matches, currentSens, dpi);
+
+  const optimalSens = analysis?.optimalSens ?? (statsAdvisor.direction !== 'keep' ? statsAdvisor.suggestedSens : 0);
+  const sensChange = optimalSens > 0
+    ? ((optimalSens - currentSens) / currentSens * 100).toFixed(1)
+    : null;
+  const optimalEDPI = optimalSens > 0 ? optimalSens * dpi : null;
+  const recommendationSource = canUseRegression ? 'regression' : 'stats';
+
   const latestMatch = matches[matches.length - 1];
   const latestScore = latestMatch
     ? (latestMatch.performance_score ?? calculatePerformanceScore({
@@ -73,15 +98,10 @@ export default function Dashboard({ userId }: DashboardProps) {
     : null;
 
   const tier = latestScore !== null ? getPerformanceTier(latestScore) : null;
-  const currentSens = profile?.current_sensitivity ?? 1.0;
-  const dpi = profile?.dpi ?? 800;
-  const eDPI = currentSens * dpi;
-  const optimalEDPI = analysis.optimalSens > 0 ? analysis.optimalSens * dpi : null;
 
-  const sensChange = analysis.optimalSens > 0
-    ? ((analysis.optimalSens - currentSens) / currentSens * 100).toFixed(1)
-    : null;
-
+  const confidence = analysis?.confidence ?? statsAdvisor.confidence;
+  const dataPointsUsed = analysis?.dataPointsUsed ?? matches.length;
+  const performanceTrend = analysis?.performanceTrend ?? 'stable';
   const trendIcon = {
     improving: <TrendingUp className="w-4 h-4" style={{ color: 'hsl(140 80% 45%)' }} />,
     declining: <TrendingDown className="w-4 h-4" style={{ color: 'hsl(0 80% 55%)' }} />,
@@ -93,6 +113,18 @@ export default function Dashboard({ userId }: DashboardProps) {
     return (
       <div className="flex items-center justify-center h-full min-h-screen">
         <div className="animate-spin w-8 h-8 border-2 border-primary border-t-transparent rounded-full" />
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-screen gap-4 p-6">
+        <p className="text-red-400 text-center">{error}</p>
+        <p className="text-sm text-muted-foreground text-center">
+          Make sure the server is running: <code className="bg-muted px-2 py-1 rounded">npm run server</code>
+        </p>
+        <Button onClick={fetchData} variant="outline">Retry</Button>
       </div>
     );
   }
@@ -160,10 +192,10 @@ export default function Dashboard({ userId }: DashboardProps) {
             <div className="text-xs font-semibold uppercase tracking-widest mb-1" style={{ color: 'hsl(185 100% 50%)' }}>
               Recommended
             </div>
-            {analysis.optimalSens > 0 ? (
+            {optimalSens > 0 ? (
               <>
                 <div className="stat-value text-4xl font-black text-glow-cyan" style={{ color: 'hsl(185 100% 50%)' }}>
-                  {analysis.optimalSens.toFixed(3)}
+                  {optimalSens.toFixed(3)}
                 </div>
                 <div className="text-sm mt-1" style={{ color: 'hsl(var(--muted-foreground))' }}>
                   {optimalEDPI?.toFixed(0)} eDPI
@@ -178,20 +210,31 @@ export default function Dashboard({ userId }: DashboardProps) {
         </div>
 
         {/* Explanation */}
-        {analysis.optimalSens > 0 ? (
-          <div className="mt-4 pt-4 border-t text-sm" style={{ borderColor: 'hsl(var(--border))' }}>
+        {optimalSens > 0 ? (
+          <div className="mt-4 pt-4 border-t text-sm space-y-2" style={{ borderColor: 'hsl(var(--border))' }}>
             <span style={{ color: 'hsl(var(--muted-foreground))' }}>
-              Based on quadratic regression of {analysis.dataPointsUsed} data points.{' '}
+              {recommendationSource === 'regression'
+                ? `Based on quadratic regression of ${dataPointsUsed} data points. `
+                : `Based on ${dataPointsUsed} matches at ${currentSens} sens. `}
               {parseFloat(sensChange ?? '0') < -5
                 ? `Try lowering your sensitivity — your aim data suggests more control at lower sens.`
                 : parseFloat(sensChange ?? '0') > 5
                 ? `Your stats indicate room to increase sensitivity for faster tracking.`
                 : `Your current sensitivity is close to optimal. Fine-tune by 0.1 increments.`}
             </span>
+            {recommendationSource === 'stats' && statsAdvisor.reasons.length > 0 && (
+              <ul className="list-disc list-inside text-xs space-y-0.5" style={{ color: 'hsl(var(--muted-foreground))' }}>
+                {statsAdvisor.reasons.slice(0, 3).map((r, i) => (
+                  <li key={i}>{r}</li>
+                ))}
+              </ul>
+            )}
           </div>
         ) : (
           <div className="mt-4 pt-4 border-t text-sm" style={{ borderColor: 'hsl(var(--border))', color: 'hsl(var(--muted-foreground))' }}>
-            Add at least 3 matches with different sensitivities to get your recommendation.
+            {matches.length >= 10
+              ? statsAdvisor.reasons[0] ?? 'Add matches with different sensitivities for regression analysis.'
+              : 'Add at least 3 matches with different sensitivities to get your recommendation.'}
           </div>
         )}
       </div>
@@ -203,9 +246,9 @@ export default function Dashboard({ userId }: DashboardProps) {
           <div className="text-xs font-semibold uppercase tracking-widest" style={{ color: 'hsl(var(--muted-foreground))' }}>
             Confidence
           </div>
-          <ConfidenceMeter confidence={analysis.confidence} size="md" />
+          <ConfidenceMeter confidence={confidence} size="md" />
           <div className="text-xs text-center" style={{ color: 'hsl(var(--muted-foreground))' }}>
-            {analysis.dataPointsUsed < 3 ? 'Add more matches' : `${analysis.dataPointsUsed} data points`}
+            {dataPointsUsed < 3 ? 'Add more matches' : `${dataPointsUsed} matches`}
           </div>
         </div>
 
@@ -241,9 +284,9 @@ export default function Dashboard({ userId }: DashboardProps) {
             </span>
           </div>
           <div className="flex items-center gap-2">
-            {trendIcon[analysis.performanceTrend]}
+            {trendIcon[performanceTrend]}
             <span className="stat-value text-lg font-bold capitalize">
-              {analysis.performanceTrend.replace('_', ' ')}
+              {performanceTrend.replace('_', ' ')}
             </span>
           </div>
           <div className="text-xs" style={{ color: 'hsl(var(--muted-foreground))' }}>
@@ -266,19 +309,19 @@ export default function Dashboard({ userId }: DashboardProps) {
         </div>
       </div>
 
-      {/* Recent matches */}
+      {/* All matches */}
       {matches.length > 0 && (
         <div className="card-esports overflow-hidden">
-          <div className="px-4 py-3 border-b" style={{ borderColor: 'hsl(var(--border))' }}>
+          <div className="px-4 py-3 border-b flex items-center justify-between" style={{ borderColor: 'hsl(var(--border))' }}>
             <h2 className="text-sm font-bold uppercase tracking-widest" style={{ color: 'hsl(var(--muted-foreground))' }}>
-              Recent Matches
+              All Matches ({matches.length})
             </h2>
           </div>
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto overflow-y-auto max-h-[400px]">
             <table className="w-full text-sm">
-              <thead>
+              <thead className="sticky top-0 z-10" style={{ background: 'hsl(220 18% 9%)' }}>
                 <tr style={{ borderBottom: '1px solid hsl(var(--border))' }}>
-                  {['Sens', 'Map', 'HS%', 'Acc%', 'Rating', 'Score'].map(h => (
+                  {['#', 'Sens', 'Map', 'HS%', 'Acc%', 'Spray', 'Reaction', 'Rating', 'Score'].map(h => (
                     <th key={h} className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-widest"
                       style={{ color: 'hsl(var(--muted-foreground))' }}>
                       {h}
@@ -287,16 +330,24 @@ export default function Dashboard({ userId }: DashboardProps) {
                 </tr>
               </thead>
               <tbody>
-                {[...matches].reverse().slice(0, 8).map((m) => {
-                  const score = m.performance_score ?? 0;
-                  const t = getPerformanceTier(score);
+                {[...matches].reverse().map((m, idx) => {
+                  const score = m.performance_score ?? calculatePerformanceScore({
+                    hsPercentage: m.hs_percentage,
+                    accuracy: m.accuracy,
+                    sprayControl: m.spray_control,
+                    avgReactionMs: m.avg_reaction_ms,
+                    rating: m.rating,
+                  });
                   return (
                     <tr key={m.id} className="border-b transition-colors hover:bg-white/[0.02]"
                       style={{ borderColor: 'hsl(var(--border) / 0.5)' }}>
+                      <td className="px-4 py-2.5 text-xs" style={{ color: 'hsl(var(--muted-foreground))' }}>{matches.length - idx}</td>
                       <td className="px-4 py-2.5 font-mono font-semibold">{m.sensitivity.toFixed(3)}</td>
                       <td className="px-4 py-2.5" style={{ color: 'hsl(var(--muted-foreground))' }}>{m.map || '—'}</td>
                       <td className="px-4 py-2.5 font-mono">{m.hs_percentage.toFixed(1)}%</td>
                       <td className="px-4 py-2.5 font-mono">{m.accuracy.toFixed(1)}%</td>
+                      <td className="px-4 py-2.5 font-mono">{m.spray_control.toFixed(1)}%</td>
+                      <td className="px-4 py-2.5 font-mono">{Math.round(m.avg_reaction_ms)}ms</td>
                       <td className="px-4 py-2.5 font-mono">{m.rating.toFixed(2)}</td>
                       <td className="px-4 py-2.5">
                         <span className="stat-value font-bold text-sm px-2 py-0.5 rounded"

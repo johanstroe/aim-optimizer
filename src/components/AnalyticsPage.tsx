@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { supabase } from '@/integrations/supabase/client';
+import { api } from '@/lib/api';
 import { calculatePerformanceScore } from '@/lib/scoring';
 import { quadraticRegression } from '@/lib/regression';
 import {
@@ -69,14 +69,14 @@ export default function AnalyticsPage({ userId }: AnalyticsPageProps) {
   const [loading, setLoading] = useState(true);
 
   const fetchMatches = useCallback(async () => {
-    const { data } = await supabase
-      .from('matches')
-      .select('*')
-      .eq('user_id', userId)
-      .order('match_date', { ascending: true })
-      .limit(100);
-    if (data) setMatches(data);
-    setLoading(false);
+    try {
+      const data = await api.getMatches();
+      setMatches(Array.isArray(data) ? data : []);
+    } catch (err) {
+      setMatches([]);
+    } finally {
+      setLoading(false);
+    }
   }, [userId]);
 
   useEffect(() => { fetchMatches(); }, [fetchMatches]);

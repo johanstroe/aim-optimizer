@@ -1,6 +1,6 @@
 import { NavLink, useLocation } from 'react-router-dom';
 import { LayoutDashboard, BarChart2, Settings, Crosshair, LogOut } from 'lucide-react';
-import { supabase } from '@/integrations/supabase/client';
+import { api } from '@/lib/api';
 
 const NAV_ITEMS = [
   { to: '/', icon: LayoutDashboard, label: 'Dashboard' },
@@ -16,7 +16,8 @@ export default function Layout({ children }: LayoutProps) {
   const location = useLocation();
 
   const handleSignOut = async () => {
-    await supabase.auth.signOut();
+    await api.signOut();
+    window.location.reload();
   };
 
   return (

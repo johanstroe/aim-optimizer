@@ -1,12 +1,10 @@
 import { useState, useEffect, useCallback } from 'react';
-import { supabase } from '@/integrations/supabase/client';
+import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Save, Loader2, RefreshCw, Trash2, AlertTriangle, Link, CheckCircle2, XCircle } from 'lucide-react';
 import { calculatePerformanceScore } from '@/lib/scoring';
-import { calculateOptimalSensitivity } from '@/lib/regression';
 import { generateDemoMatches } from '@/lib/scoring';
 
 interface SettingsPageProps {
@@ -29,24 +27,18 @@ export default function SettingsPage({ userId }: SettingsPageProps) {
   const [leetifyResult, setLeetifyResult] = useState<{ ok: boolean; message: string } | null>(null);
 
   const fetchProfile = useCallback(async () => {
-    const { data } = await supabase
-      .from('profiles')
-      .select('dpi, current_sensitivity, username')
-      .eq('user_id', userId)
-      .single();
-    if (data) {
-      setDpi(String(data.dpi));
-      setSensitivity(String(data.current_sensitivity));
-      setUsername(data.username || '');
+    try {
+      const profile = await api.getProfile();
+      setDpi(String(profile.dpi));
+      setSensitivity(String(profile.current_sensitivity));
+      setUsername(profile.username || '');
+
+      const matches = await api.getMatches();
+      setMatchCount(Array.isArray(matches) ? matches.length : 0);
+    } catch (err) {
+      setMatchCount(0);
     }
 
-    const { count } = await supabase
-      .from('matches')
-      .select('*', { count: 'exact', head: true })
-      .eq('user_id', userId);
-    setMatchCount(count ?? 0);
-
-    // Load saved steamId from localStorage
     const savedSteamId = localStorage.getItem(`leetify_steam_id_${userId}`);
     if (savedSteamId) setSteamId(savedSteamId);
   }, [userId]);
@@ -56,50 +48,64 @@ export default function SettingsPage({ userId }: SettingsPageProps) {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
-    await supabase.from('profiles').upsert({
-      user_id: userId,
-      dpi: parseInt(dpi),
-      current_sensitivity: parseFloat(sensitivity),
-      username: username || null,
-    }, { onConflict: 'user_id' });
-    setLoading(false);
-    setSaved(true);
-    setTimeout(() => setSaved(false), 2000);
+    try {
+      await api.updateProfile({
+        dpi: parseInt(dpi),
+        current_sensitivity: parseFloat(sensitivity),
+        username: username || undefined,
+      });
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2000);
+    } catch (err) {
+      console.error('Failed to save:', err);
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleLoadDemo = async () => {
     setLoadingDemo(true);
-    const demos = generateDemoMatches(parseInt(dpi), parseFloat(sensitivity));
-    const rows = demos.map(d => ({
-      user_id: userId,
-      sensitivity: d.sensitivity,
-      dpi: d.dpi,
-      hs_percentage: d.hsPercentage,
-      accuracy: d.accuracy,
-      spray_control: d.sprayControl,
-      avg_reaction_ms: d.avgReactionMs,
-      rating: d.rating,
-      performance_score: calculatePerformanceScore({
-        hsPercentage: d.hsPercentage,
+    try {
+      const demos = generateDemoMatches(parseInt(dpi), parseFloat(sensitivity));
+      const rows = demos.map(d => ({
+        user_id: userId,
+        sensitivity: d.sensitivity,
+        dpi: d.dpi,
+        hs_percentage: d.hsPercentage,
         accuracy: d.accuracy,
-        sprayControl: d.sprayControl,
-        avgReactionMs: d.avgReactionMs,
+        spray_control: d.sprayControl,
+        avg_reaction_ms: d.avgReactionMs,
         rating: d.rating,
-      }),
-      game: 'CS2',
-      map: 'Demo',
-    }));
-    await supabase.from('matches').insert(rows);
-    setLoadingDemo(false);
-    await fetchProfile();
+        performance_score: calculatePerformanceScore({
+          hsPercentage: d.hsPercentage,
+          accuracy: d.accuracy,
+          sprayControl: d.sprayControl,
+          avgReactionMs: d.avgReactionMs,
+          rating: d.rating,
+        }),
+        game: 'CS2',
+        map: 'Demo',
+      }));
+      await api.addMatches(rows);
+      await fetchProfile();
+    } catch (err) {
+      console.error('Failed to load demo:', err);
+    } finally {
+      setLoadingDemo(false);
+    }
   };
 
   const handleDeleteMatches = async () => {
     if (!confirm('Delete ALL matches? This cannot be undone.')) return;
     setDeletingMatches(true);
-    await supabase.from('matches').delete().eq('user_id', userId);
-    setDeletingMatches(false);
-    setMatchCount(0);
+    try {
+      await api.deleteAllMatches();
+      setMatchCount(0);
+    } catch (err) {
+      console.error('Failed to delete:', err);
+    } finally {
+      setDeletingMatches(false);
+    }
   };
 
   const handleLeetifySync = async () => {
@@ -107,35 +113,14 @@ export default function SettingsPage({ userId }: SettingsPageProps) {
     setSyncingLeetify(true);
     setLeetifyResult(null);
 
-    // Save steamId for next time
     localStorage.setItem(`leetify_steam_id_${userId}`, steamId.trim());
 
-    const { data: { session } } = await supabase.auth.getSession();
-    const token = session?.access_token;
-
     try {
-      const projectId = import.meta.env.VITE_SUPABASE_PROJECT_ID;
-      const res = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/leetify-sync`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`,
-            'apikey': import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
-          },
-          body: JSON.stringify({ steamId: steamId.trim() }),
-        }
-      );
-      const json = await res.json();
-      if (!res.ok || json.error) {
-        setLeetifyResult({ ok: false, message: json.error || 'Sync failed' });
-      } else {
-        setLeetifyResult({ ok: true, message: `Synced ${json.synced} matches from Leetify!` });
-        await fetchProfile();
-      }
-    } catch (err) {
-      setLeetifyResult({ ok: false, message: String(err) });
+      const result = await api.leetifySync(steamId.trim());
+      setLeetifyResult({ ok: true, message: `Synced ${result.synced} matches from Leetify!` });
+      await fetchProfile();
+    } catch (err: any) {
+      setLeetifyResult({ ok: false, message: err.message || 'Sync failed' });
     } finally {
       setSyncingLeetify(false);
     }
@@ -251,27 +236,33 @@ export default function SettingsPage({ userId }: SettingsPageProps) {
           </h2>
           <span className="text-xs px-2 py-0.5 rounded-full font-semibold"
             style={{ background: 'hsl(140 80% 45% / 0.15)', color: 'hsl(140 80% 55%)', border: '1px solid hsl(140 80% 45% / 0.3)' }}>
-            Connected
+            Local
           </span>
         </div>
         <p className="text-xs" style={{ color: 'hsl(var(--muted-foreground))' }}>
-          Enter your Steam ID (64-bit) or Steam vanity URL to import your CS2 matches from Leetify.
+          Import CS2 matches from Leetify. Use your <strong>64-bit Steam ID</strong> (e.g. 76561198123456789).
         </p>
 
         <div className="space-y-2">
-          <Label className="text-sm font-medium">Steam ID / Profile URL</Label>
+          <Label className="text-sm font-medium">64-bit Steam ID</Label>
           <Input
             value={steamId}
             onChange={e => setSteamId(e.target.value)}
-            placeholder="76561198xxxxxxxxx or steamcommunity.com/id/yourname"
+            placeholder="76561198123456789"
             style={{ background: 'hsl(var(--muted))' }}
           />
           <p className="text-xs" style={{ color: 'hsl(var(--muted-foreground))' }}>
-            Find your Steam ID at{' '}
+            Get your ID at{' '}
             <a href="https://steamid.io" target="_blank" rel="noopener noreferrer"
               style={{ color: 'hsl(185 100% 50%)' }}>
               steamid.io
             </a>
+            {' '}— paste your profile URL. Also link your Steam at{' '}
+            <a href="https://leetify.com" target="_blank" rel="noopener noreferrer"
+              style={{ color: 'hsl(185 100% 50%)' }}>
+              leetify.com
+            </a>
+            {' '}and have CS2 matches.
           </p>
         </div>
 
@@ -360,7 +351,6 @@ export default function SettingsPage({ userId }: SettingsPageProps) {
           </div>
         )}
       </div>
-
 
       {/* Score formula reference */}
       <div className="card-esports p-6 space-y-4">

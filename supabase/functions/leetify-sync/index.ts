@@ -1,3 +1,7 @@
+// @ts-nocheck
+// NOTE: This is a Supabase Edge Function and runs on Deno (not Node).
+// If your editor shows errors for `Deno.*` or `https://` imports, either install the Deno extension
+// (`denoland.vscode-deno`) or keep this file excluded from Node/TS typechecking.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
 const corsHeaders = {

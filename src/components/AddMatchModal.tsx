@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { supabase } from '@/integrations/supabase/client';
+import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -46,24 +46,26 @@ export default function AddMatchModal({ userId, defaultDpi, defaultSens, onClose
     };
     const performanceScore = calculatePerformanceScore(stats);
 
-    const { error } = await supabase.from('matches').insert({
-      user_id: userId,
-      sensitivity: parseFloat(form.sensitivity),
-      dpi: parseInt(form.dpi),
-      hs_percentage: stats.hsPercentage,
-      accuracy: stats.accuracy,
-      spray_control: stats.sprayControl,
-      avg_reaction_ms: stats.avgReactionMs,
-      rating: stats.rating,
-      performance_score: performanceScore,
-      map: form.map,
-      game: form.game,
-    });
-
-    setLoading(false);
-    if (!error) {
+    try {
+      await api.addMatch({
+        user_id: userId,
+        sensitivity: parseFloat(form.sensitivity),
+        dpi: parseInt(form.dpi),
+        hs_percentage: stats.hsPercentage,
+        accuracy: stats.accuracy,
+        spray_control: stats.sprayControl,
+        avg_reaction_ms: stats.avgReactionMs,
+        rating: stats.rating,
+        performance_score: performanceScore,
+        map: form.map,
+        game: form.game,
+      });
       onAdded();
       onClose();
+    } catch (err: any) {
+      console.error('Failed to add match:', err);
+    } finally {
+      setLoading(false);
     }
   };
 

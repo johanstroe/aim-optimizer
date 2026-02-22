@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { supabase } from '@/integrations/supabase/client';
+import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -26,13 +26,13 @@ export default function AuthPage({ onAuth }: AuthPageProps) {
 
     try {
       if (mode === 'signup') {
-        const { error } = await supabase.auth.signUp({ email, password });
-        if (error) throw error;
-        setSuccessMsg('Check your email to verify your account, then log in.');
+        const { error: err } = await api.signUp(email, password);
+        if (err) throw new Error(err.message);
+        setSuccessMsg('Account created! Sign in to continue.');
         setMode('login');
       } else {
-        const { error } = await supabase.auth.signInWithPassword({ email, password });
-        if (error) throw error;
+        const { error: err } = await api.signIn(email, password);
+        if (err) throw new Error(err.message);
         onAuth();
       }
     } catch (err: any) {

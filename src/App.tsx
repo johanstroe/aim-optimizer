@@ -1,11 +1,10 @@
 import { useState, useEffect } from 'react';
-import { supabase } from '@/integrations/supabase/client';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from '@/components/ui/toaster';
 import { Toaster as Sonner } from '@/components/ui/sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import type { User } from '@supabase/supabase-js';
+import { api, type User } from '@/lib/api';
 import AuthPage from '@/components/AuthPage';
 import Layout from '@/components/Layout';
 import Dashboard from '@/components/Dashboard';
@@ -33,16 +32,16 @@ function App() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setUser(session?.user ?? null);
+    api.getSession().then(({ user: u }) => {
+      setUser(u);
       setLoading(false);
     });
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUser(session?.user ?? null);
-    });
-
-    return () => subscription.unsubscribe();
+    const checkAuth = () => {
+      api.getSession().then(({ user: u }) => setUser(u));
+    };
+    const interval = setInterval(checkAuth, 2000);
+    return () => clearInterval(interval);
   }, []);
 
   if (loading) {
@@ -61,7 +60,7 @@ function App() {
         {user ? (
           <AppRoutes user={user} />
         ) : (
-          <AuthPage onAuth={() => {}} />
+          <AuthPage onAuth={() => api.getSession().then(({ user: u }) => setUser(u))} />
         )}
       </TooltipProvider>
     </QueryClientProvider>

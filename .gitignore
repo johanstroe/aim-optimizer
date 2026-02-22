@@ -12,6 +12,14 @@ dist
 dist-ssr
 *.local
 
+# Local database
+server/aimoptimizer.db
+server/*.db
+
+# Environment variables
+.env
+.env.local
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
