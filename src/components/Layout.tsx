@@ -78,8 +78,21 @@ export default function Layout({ children }: LayoutProps) {
       </aside>
 
       {/* Main */}
-      <main className="flex-1 overflow-auto">
-        {children}
+      <main className="flex-1 overflow-auto relative">
+        {/* Background video */}
+        <video
+          autoPlay
+          loop
+          muted
+          playsInline
+          className="fixed inset-0 w-full h-full object-cover opacity-[0.08] pointer-events-none -z-10"
+        >
+          <source src="/bg-video.mp4" type="video/mp4" />
+        </video>
+        <div className="fixed inset-0 bg-background/85 pointer-events-none -z-10" />
+        <div className="relative z-0">
+          {children}
+        </div>
       </main>
     </div>
   );
